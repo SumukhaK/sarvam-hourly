@@ -2,13 +2,14 @@ package autowakeup.android
 
 import android.content.Context
 import autowakeup.core.DutyEngine
+import autowakeup.core.EngineDecision
 import autowakeup.core.WakeSource
 import autowakeup.core.WakeTrigger
 
 class DutyController(private val context: Context) {
     private val store = HeartbeatStore(context)
 
-    fun run(trigger: WakeTrigger) {
+    fun run(trigger: WakeTrigger): EngineDecision {
         val config = store.readConfig()
         val engine = DutyEngine(store.installId(), config)
         val ports = AndroidPlatformPorts(context, store)
@@ -31,5 +32,6 @@ class DutyController(private val context: Context) {
         decision.nextWakeAt?.let { at ->
             AlarmScheduler.schedule(context, at, decision.nextWakeSource ?: WakeSource.ALARM)
         }
+        return decision
     }
 }

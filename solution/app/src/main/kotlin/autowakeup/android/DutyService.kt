@@ -7,10 +7,18 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import autowakeup.core.WakeTrigger
 
 class DutyService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = Runnable {
+        DutyController(this).run(WakeTrigger.ALARM)
+        scheduleInProcessWake()
+    }
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -34,7 +42,20 @@ class DutyService : Service() {
             runCatching { WakeTrigger.valueOf(it) }.getOrNull()
         } ?: WakeTrigger.CHECK
         DutyController(this).run(trigger)
+        scheduleInProcessWake()
         return START_STICKY
+    }
+
+    private fun scheduleInProcessWake() {
+        handler.removeCallbacks(tick)
+        val next = HeartbeatStore(this).nextExpectedAt() ?: return
+        val delay = (next.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(0L)
+        handler.postDelayed(tick, delay)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

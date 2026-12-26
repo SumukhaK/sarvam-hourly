@@ -14,6 +14,9 @@ object AlarmScheduler {
     fun schedule(context: Context, at: Instant, source: WakeSource) {
         if (source == WakeSource.JOB) {
             scheduleJob(context, at)
+            // Also arm an inexact alarm: on some versions the job is batched
+            // past the tolerance window, while the alarm still fires in time.
+            scheduleInexactAlarm(context, at)
             return
         }
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -33,6 +36,21 @@ object AlarmScheduler {
             }
         } catch (e: SecurityException) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
+        }
+    }
+
+    private fun scheduleInexactAlarm(context: Context, at: Instant) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val pi = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, CheckInReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), pi)
+        } catch (e: Exception) {
+            // Ignore; the job remains as the fallback.
         }
     }
 

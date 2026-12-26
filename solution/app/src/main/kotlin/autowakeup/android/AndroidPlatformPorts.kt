@@ -23,12 +23,12 @@ class AndroidPlatformPorts(
     override fun standbyBucket(): StandbyBucket {
         return try {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            when (usm?.appStandbyBucket) {
-                UsageStatsManager.STANDBY_BUCKET_ACTIVE -> StandbyBucket.ACTIVE
-                UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> StandbyBucket.WORKING_SET
-                UsageStatsManager.STANDBY_BUCKET_FREQUENT -> StandbyBucket.FREQUENT
-                UsageStatsManager.STANDBY_BUCKET_RARE -> StandbyBucket.RARE
-                UsageStatsManager.STANDBY_BUCKET_RESTRICTED -> StandbyBucket.RESTRICTED
+            val bucket = usm?.appStandbyBucket ?: return StandbyBucket.ACTIVE
+            when {
+                bucket >= UsageStatsManager.STANDBY_BUCKET_RESTRICTED -> StandbyBucket.RESTRICTED
+                bucket == UsageStatsManager.STANDBY_BUCKET_RARE -> StandbyBucket.RARE
+                bucket == UsageStatsManager.STANDBY_BUCKET_FREQUENT -> StandbyBucket.FREQUENT
+                bucket == UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> StandbyBucket.WORKING_SET
                 else -> StandbyBucket.ACTIVE
             }
         } catch (e: Exception) {
