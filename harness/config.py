@@ -13,7 +13,7 @@ AVD_NAMES = {
     34: "autowakeup_api34",
     35: "autowakeup_api35",
     36: "autowakeup_api36",
-    37: "autowakeup_api37",
+    37: "autowakeup_api37_atd",
 }
 
 VERSIONS = [34, 35, 36, 37]

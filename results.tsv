@@ -1,1 +1,2 @@
 timestamp	worker_id	commit	metric	status	description	hypothesis	score_34	score_35	score_36	score_37
+2026-12-26T08:29:38+00:00	orchestrator	d66058f	42.50	baseline	baseline B0: FGS START_STICKY + boot receiver	baseline B0	42.50	50.00	50.00	50.00
