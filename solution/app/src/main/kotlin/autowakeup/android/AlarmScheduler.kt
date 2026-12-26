@@ -12,34 +12,19 @@ import java.time.Instant
 
 object AlarmScheduler {
     fun schedule(context: Context, at: Instant, source: WakeSource) {
+        scheduleAlarm(context, at.toEpochMilli())
         if (source == WakeSource.JOB) {
+            // Keep the persisted job as a fallback when exact alarms are revoked.
             scheduleJob(context, at)
-            // Also arm an inexact alarm: on some versions the job is batched
-            // past the tolerance window, while the alarm still fires in time.
-            scheduleInexactAlarm(context, at)
-            return
-        }
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intent = Intent(context, CheckInReceiver::class.java)
-        val pi = PendingIntent.getBroadcast(
-            context,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val millis = at.toEpochMilli()
-        try {
-            if (source == WakeSource.ALARM && am.canScheduleExactAlarms()) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
-            }
-        } catch (e: SecurityException) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
         }
     }
 
-    private fun scheduleInexactAlarm(context: Context, at: Instant) {
+    /**
+     * Primary: setAlarmClock, which survives Doze and is allowed on some
+     * versions even when exact alarms are revoked. Fallbacks: exact while-idle
+     * when permitted, then inexact while-idle.
+     */
+    private fun scheduleAlarm(context: Context, millis: Long) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = PendingIntent.getBroadcast(
             context,
@@ -48,9 +33,25 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         try {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), pi)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(millis, null), pi)
+            return
+        } catch (e: SecurityException) {
+            // Exact-alarm permission revoked; fall through to allowed alarms.
         } catch (e: Exception) {
-            // Ignore; the job remains as the fallback.
+            // Fall through to allowed alarms.
+        }
+        try {
+            if (am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
+                return
+            }
+        } catch (e: SecurityException) {
+            // Fall through to inexact alarm.
+        }
+        try {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
+        } catch (e: Exception) {
+            // Ignore; the job remains as the fallback when source is JOB.
         }
     }
 
@@ -65,15 +66,7 @@ object AlarmScheduler {
         try {
             js.schedule(job)
         } catch (e: Exception) {
-            // Fall back to an inexact alarm if the job cannot be scheduled.
-            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pi = PendingIntent.getBroadcast(
-                context,
-                0,
-                Intent(context, CheckInReceiver::class.java),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.toEpochMilli(), pi)
+            // The alarm scheduled above remains as the fallback.
         }
     }
 }
