@@ -43,7 +43,7 @@ Never modify `eval.md`, `tests/**`, `harness/**`, `bench.sh`, `program.md`, root
 
 ## 5. Stop conditions
 
-- **Stop Condition A (Work Done):** `SCORE >= 85` (or `B2_SCORE + 2 * noise` if measured B2 exceeds 85) with both hard gates passing, OR 10 consecutive parallel waves with zero improvement.
+- **Stop Condition A (Work Done):** `SCORE >= 99.0` (or `B2_SCORE + 2 * noise` if measured B2 exceeds 99.0) with both hard gates passing, OR 10 consecutive parallel waves with zero improvement.
 - **Stop Condition B (Low Credits / Rate-Limit Safety):** `LOW_CREDITS_SAFE_STOP` when ~15% session credits/context remain, repeated API rate-limit errors occur, or 25 parallel waves complete, whichever comes first. Halt all parallel workers immediately.
 
 ## 6. Mandatory exit protocol (both stop conditions)

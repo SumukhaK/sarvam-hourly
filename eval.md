@@ -86,7 +86,7 @@ Noise: three unchanged baseline runs; `noise = max(SCORE) - min(SCORE)`; keep on
 
 ## 5. Stop / completion criteria
 
-- **Work done:** `SCORE >= 85` (or `B2_SCORE + 2*noise` if measured B2 exceeds 85), with both hard gates passing.
+- **Work done:** `SCORE >= 99.0` (or `B2_SCORE + 2*noise` if measured B2 exceeds 99.0), with both hard gates passing.
 - **Plateau:** 10 consecutive parallel waves with zero improvement.
 - **Low credits:** `LOW_CREDITS_SAFE_STOP` when ~15% session credits/context remain, repeated API rate-limit errors occur, or 25 parallel waves complete, whichever comes first.
 - **Ultimate definition:** section 9 of the problem statement (beats B2 on hidden profiles on all four versions, fewer wakes than B2, 14 days on at least two non-Pixel phones). The fast loop produces a candidate, not a claim.
