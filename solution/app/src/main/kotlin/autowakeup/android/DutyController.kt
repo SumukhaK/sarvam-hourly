@@ -2,6 +2,7 @@ package autowakeup.android
 
 import android.content.Context
 import autowakeup.core.DutyEngine
+import autowakeup.core.WakeSource
 import autowakeup.core.WakeTrigger
 
 class DutyController(private val context: Context) {
@@ -25,6 +26,10 @@ class DutyController(private val context: Context) {
                 )
             }
         }
-        // B0 baseline: foreground service + boot receiver only; no alarm chain yet.
+        // Wave 1: schedule the next wake so the check-in chain continues
+        // across process death, reboot, and exact-alarm revocation.
+        decision.nextWakeAt?.let { at ->
+            AlarmScheduler.schedule(context, at, decision.nextWakeSource ?: WakeSource.ALARM)
+        }
     }
 }
