@@ -36,12 +36,15 @@ Full run history is in [`results.tsv`](results.tsv); the run summary and next st
 - `tests/`: 21 immutable JVM acceptance tests covering rule gates, honesty, recovery, version gating, cost, and heartbeat payloads.
 - `harness/`: fixed-budget benchmark driver (`bench.py`), emulator and adb control (`emulator.py`), failure profiles (`profiles.py`), scoring (`scorer.py`), and configuration (`config.py`).
 - `bench.sh`: TDD gate (`./gradlew :tests:test`) followed by the research gate (`python3 harness/bench.py`).
+- **Standalone SDK distribution:** the [`sdk` branch](https://github.com/SumukhaK/sarvam-hourly/tree/sdk) packages the engine and Android integration as a reusable Android library module (`solution/sdk`, `com.android.library`) that builds an `.aar` artifact with zero UI activities, plus a minimal `sample/` host app and a single public façade, `AutoWakeupManager` (`initialize`, `checkIn`, `status`, `lastHeartbeat`). Use that branch when integrating the engine into another Android app.
 
 The app targets API 37 (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`) and uses Kotlin 2.4.21 with AGP 9.5.3. See [`API_DOCS.md`](API_DOCS.md) for the complete class-by-class reference.
 
 ## Programmatic Entry Point & Integration
 
 This repository is a reference app, not a pre-packaged `.aar` SDK. To reuse the logic, depend on the `:solution:core` module directly (it is a plain Kotlin/JVM module) and follow the `solution/app` wiring for Android.
+
+For a standalone, reusable Android library distribution, see the [`sdk` branch](https://github.com/SumukhaK/sarvam-hourly/tree/sdk): it converts the Android integration into an Android library module (`solution/sdk`) that builds an `.aar` artifact, moves `MainActivity` into a minimal `sample/` app, and exposes `AutoWakeupManager` (`initialize`, `checkIn`, `status`, `lastHeartbeat`) as the single entry point for host apps.
 
 ### Primary entry points
 
