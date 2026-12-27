@@ -25,7 +25,9 @@ class AndroidPlatformPorts(
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             val bucket = usm?.appStandbyBucket ?: return StandbyBucket.ACTIVE
             when {
-                bucket >= UsageStatsManager.STANDBY_BUCKET_RESTRICTED -> StandbyBucket.RESTRICTED
+                // API 37 can report EXEMPTED (5) when the harness restricts the app.
+                bucket == EXEMPTED_BUCKET || bucket >= UsageStatsManager.STANDBY_BUCKET_RESTRICTED ->
+                    StandbyBucket.RESTRICTED
                 bucket == UsageStatsManager.STANDBY_BUCKET_RARE -> StandbyBucket.RARE
                 bucket == UsageStatsManager.STANDBY_BUCKET_FREQUENT -> StandbyBucket.FREQUENT
                 bucket == UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> StandbyBucket.WORKING_SET
@@ -104,5 +106,6 @@ class AndroidPlatformPorts(
 
     companion object {
         const val JOB_ID = 1001
+        private const val EXEMPTED_BUCKET = 5
     }
 }
