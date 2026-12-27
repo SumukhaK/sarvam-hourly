@@ -2,7 +2,9 @@
 
 An Android app that keeps an hourly duty alive across Android 14, 15, 16, and 17 (API 34-37) within the platform's rules, and makes sure an outside checker finds out when it cannot.
 
-This repository is the working tree for an autoresearch loop: one hypothesis per wave, a fixed benchmark, and a ratchet merge only when the score improves without breaking the hard gates.
+This repository is a **reference Android application** (`solution/app`) powered by a **pure-Kotlin decision engine** (`solution/core`). It is not a pre-packaged `.aar` SDK: `solution/core` is a plain Kotlin/JVM module with no Android imports, and `solution/app` is the reference Android integration that wires the engine to `AlarmManager`, `JobScheduler`, a foreground service, and the heartbeat store.
+
+This repository is also the working tree for an autoresearch loop: one hypothesis per wave, a fixed benchmark, and a ratchet merge only when the score improves without breaking the hard gates.
 
 ## Benchmark result
 
@@ -29,13 +31,107 @@ Full run history is in [`results.tsv`](results.tsv); the run summary and next st
 
 ## Architecture
 
-- `solution/core/`: pure Kotlin strategy engine. No Android imports. Contains `DutyEngine`, `DutyConfig`, `EngineDecision`, `Heartbeat`, `PlatformPorts`, and the status, bucket, trigger, and diagnosis enums.
-- `solution/app/`: thin Android adapters. `MainActivity`, `DutyService` (foreground service), `DutyJobService` (`JobScheduler` fallback), `CheckInReceiver`, `BootReceiver`, `AlarmScheduler`, `AndroidPlatformPorts`, and `HeartbeatStore`.
+- `solution/core/`: pure Kotlin/JVM decision engine (`jvmToolchain(17)`). No Android imports. Contains `DutyEngine`, `DutyConfig`, `EngineDecision`, `Heartbeat`, `PlatformPorts`, and the status, bucket, trigger, and diagnosis enums.
+- `solution/app/`: reference Android application (`applicationId = "autowakeup.android"`, `minSdk = 26`, `compileSdk = 37`, `targetSdk = 37`). Contains `AutoWakeupApp`, `MainActivity`, `DutyService` (foreground service), `DutyJobService` (`JobScheduler` fallback), `CheckInReceiver`, `BootReceiver`, `AlarmScheduler`, `AndroidPlatformPorts`, and `HeartbeatStore`.
 - `tests/`: 21 immutable JVM acceptance tests covering rule gates, honesty, recovery, version gating, cost, and heartbeat payloads.
 - `harness/`: fixed-budget benchmark driver (`bench.py`), emulator and adb control (`emulator.py`), failure profiles (`profiles.py`), scoring (`scorer.py`), and configuration (`config.py`).
 - `bench.sh`: TDD gate (`./gradlew :tests:test`) followed by the research gate (`python3 harness/bench.py`).
 
-The app targets API 37 (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`) and uses Kotlin 2.4.21 with AGP 9.5.3.
+The app targets API 37 (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`) and uses Kotlin 2.4.21 with AGP 9.5.3. See [`API_DOCS.md`](API_DOCS.md) for the complete class-by-class reference.
+
+## Programmatic Entry Point & Integration
+
+This repository is a reference app, not a pre-packaged `.aar` SDK. To reuse the logic, depend on the `:solution:core` module directly (it is a plain Kotlin/JVM module) and follow the `solution/app` wiring for Android.
+
+### Primary entry points
+
+- `autowakeup.android.DutyController` (`solution/app/src/main/kotlin/autowakeup/android/DutyController.kt`) is the Android coordinator. `run(trigger)` reads the stored config and install ID, builds `DutyEngine` and `AndroidPlatformPorts`, evaluates the decision, writes `status.json` and (when due) `heartbeat.json`, and schedules the next wake through `AlarmScheduler`.
+- `autowakeup.core.DutyEngine` (`solution/core/src/main/kotlin/autowakeup/core/DutyEngine.kt`) is the pure decision engine. `decide(ports, trigger)` takes a `PlatformPorts` implementation and returns an `EngineDecision`. It has no Android imports.
+- `autowakeup.core.DutyConfig` (`solution/core/src/main/kotlin/autowakeup/core/DutyConfig.kt`) carries the check-in interval, tolerance, detection window, wake budget, and supported SDK range.
+
+### Initialization
+
+```kotlin
+import autowakeup.android.HeartbeatStore
+import autowakeup.core.DutyConfig
+import autowakeup.core.DutyEngine
+import java.time.Duration
+
+// Android: persist launch configuration (MainActivity and DutyService do this from intent extras).
+val store = HeartbeatStore(context)
+store.applyLaunchExtras(
+    installId = "install-123",
+    intervalSeconds = 3600,
+    toleranceSeconds = 900,
+    detectionWindowSeconds = 10800,
+    wakeBudget = 240
+)
+
+// Pure core: construct the engine directly with a DutyConfig.
+val config = DutyConfig(
+    checkInInterval = Duration.ofHours(1),
+    tolerance = Duration.ofMinutes(15),
+    detectionWindow = Duration.ofHours(3),
+    wakeBudgetPerDay = 240
+)
+val engine = DutyEngine(installId = store.installId(), config = config)
+```
+
+### Scheduling and check-in
+
+```kotlin
+import autowakeup.android.AlarmScheduler
+import autowakeup.android.DutyController
+import autowakeup.core.WakeSource
+import autowakeup.core.WakeTrigger
+
+// Android: run one duty cycle (writes status/heartbeat and schedules the next wake).
+val decision = DutyController(context).run(WakeTrigger.CHECK)
+
+// Android: schedule an explicit wake through AlarmScheduler.
+decision.nextWakeAt?.let { at ->
+    AlarmScheduler.schedule(
+        context = context,
+        at = at,
+        source = decision.nextWakeSource ?: WakeSource.ALARM
+    )
+}
+
+// Pure core: evaluate a decision with any PlatformPorts implementation.
+val coreDecision = engine.decide(ports = myPlatformPorts, trigger = WakeTrigger.CHECK)
+```
+
+`DutyService` starts the foreground service and calls `DutyController.run(trigger)`; `CheckInReceiver` and `BootReceiver` forward alarm and boot broadcasts to `DutyService` (falling back to `DutyController` if the service cannot start); `DutyJobService` handles the `JobScheduler` fallback.
+
+### Status and heartbeat inspection
+
+```kotlin
+import autowakeup.android.DutyController
+import autowakeup.android.HeartbeatStore
+import autowakeup.core.WakeTrigger
+import java.io.File
+
+// Android: inspect the persisted state.
+val store = HeartbeatStore(context)
+val lastCheckIn = store.lastCheckInAt()        // Instant?
+val nextExpected = store.nextExpectedAt()      // Instant?
+val fingerprint = store.storedFingerprint()    // String?
+val permissions = store.storedPermissions()    // Map<String, Boolean>
+
+// Android: read the files written by DutyController.
+val statusJson = File(context.filesDir, "status.json").readText()
+val heartbeatJson = File(context.filesDir, "heartbeat.json").readText()
+
+// Inspect the decision returned by DutyController.run(...).
+val decision = DutyController(context).run(WakeTrigger.CHECK)
+val status = decision.status                   // ProtectionStatus
+val alert = decision.detectionAlert            // true when detection should fire
+val heartbeat = decision.heartbeat             // Heartbeat? (present when shouldCheckIn)
+val nextWakeAt = decision.nextWakeAt           // Instant?
+val reasons = decision.reasons                 // List<String>
+```
+
+`Heartbeat.toJson()` emits exactly `install_id`, `last_seen_at`, and `next_expected_at`. See [`API_DOCS.md`](API_DOCS.md) for every class, constructor, method, and enum.
 
 ## Scoring
 
