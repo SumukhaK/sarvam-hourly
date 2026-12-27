@@ -3,3 +3,4 @@ timestamp	worker_id	commit	metric	status	description	hypothesis	score_34	score_3
 2026-12-26T09:17:25+00:00	wave1	fcf69ff	64.17	keep	Wave 1: schedule next wake after check-in; JobScheduler fallback when exact alarm revoked	alarm chain + job fallback	64.17	85.83	100.00	75.83
 2026-12-26T11:06:25+00:00	wave2	237bde7	78.33	keep	Wave 2: P6 inexact alarm fallback + FGS timer; map NEVER bucket to RESTRICTED	P6 inexact alarm + in-process timer; P4 bucket mapping	78.33	100.00	100.00	90.00
 2026-12-26T17:29:50+00:00	wave3	5463618	90.00	keep	Wave 3: setAlarmClock primary wake chain with exact/inexact fallbacks	setAlarmClock primary + exact/inexact fallbacks	100.00	100.00	100.00	90.00
+2026-12-27T07:11:08+00:00	wave4	0e650a8	100.00	keep	Wave 4: treat EXEMPTED standby bucket as restricted	API 37 reports EXEMPTED (5) for restricted bucket; map it to RESTRICTED	100.00	100.00	100.00	100.00
