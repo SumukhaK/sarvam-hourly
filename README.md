@@ -193,3 +193,7 @@ The fast loop reached `TARGET_REACHED` at `SCORE = 100.00` with both hard gates 
 3. Compare against B2 on hidden profiles on each of Android 14-17 and confirm fewer wakes than B2.
 4. Harden the harness launch sequence against the `START_STICKY` race if parallel runs are needed.
 5. Verify `EXEMPTED` vs `RESTRICTED` and `NEVER` bucket semantics on physical Android 14-17 devices.
+
+## License
+
+This project is licensed under the [Apache License, Version 2.0](LICENSE).
