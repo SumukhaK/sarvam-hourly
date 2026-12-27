@@ -13,32 +13,58 @@ import java.time.Instant
 class RuleGateTest {
     private val repoRoot: Path = Paths.get(System.getProperty("repo.root") ?: error("repo.root not set"))
 
-    private fun solutionFiles(extensions: Set<String>): List<Path> =
-        Files.walk(repoRoot.resolve("solution")).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.fileName.toString().substringAfterLast('.', "") in extensions }
-                .toList()
+    private fun sourceFiles(extensions: Set<String>): List<Path> =
+        listOf("solution", "sample").flatMap { dir ->
+            val root = repoRoot.resolve(dir)
+            if (!Files.exists(root)) {
+                emptyList()
+            } else {
+                Files.walk(root).use { stream ->
+                    stream.filter { Files.isRegularFile(it) && it.fileName.toString().substringAfterLast('.', "") in extensions }
+                        .toList()
+                }
+            }
         }
 
     @Test
     fun `T01 target api 37`() {
-        val appBuild = Files.readString(repoRoot.resolve("solution/app/build.gradle.kts"))
-        assertTrue(appBuild.contains("compileSdk = 37"), "compileSdk must be 37")
-        assertTrue(appBuild.contains("targetSdk = 37"), "targetSdk must be 37")
-        val minSdk = Regex("""minSdk\s*=\s*(\d+)""").find(appBuild)?.groupValues?.get(1)?.toInt()
-        assertNotNull(minSdk, "minSdk must be declared")
-        assertTrue(minSdk!! <= 34, "minSdk must be <= 34, was $minSdk")
+        val sdkBuild = Files.readString(repoRoot.resolve("solution/sdk/build.gradle.kts"))
+        assertTrue(sdkBuild.contains("compileSdk = 37"), "library compileSdk must be 37")
+        val sdkMinSdk = Regex("""minSdk\s*=\s*(\d+)""").find(sdkBuild)?.groupValues?.get(1)?.toInt()
+        assertNotNull(sdkMinSdk, "library minSdk must be declared")
+        assertTrue(sdkMinSdk!! <= 34, "library minSdk must be <= 34, was $sdkMinSdk")
+
+        val sampleBuild = Files.readString(repoRoot.resolve("sample/build.gradle.kts"))
+        assertTrue(sampleBuild.contains("compileSdk = 37"), "sample compileSdk must be 37")
+        assertTrue(sampleBuild.contains("targetSdk = 37"), "sample targetSdk must be 37")
+        val sampleMinSdk = Regex("""minSdk\s*=\s*(\d+)""").find(sampleBuild)?.groupValues?.get(1)?.toInt()
+        assertNotNull(sampleMinSdk, "sample minSdk must be declared")
+        assertTrue(sampleMinSdk!! <= 34, "sample minSdk must be <= 34, was $sampleMinSdk")
 
         val settings = Files.readString(repoRoot.resolve("settings.gradle.kts"))
-        val appModules = Regex("""include\("(:[^"]+)"\)""").findAll(settings)
+        val modules = Regex("""include\("(:[^"]+)"\)""").findAll(settings)
             .map { it.groupValues[1] }
-            .filter { module ->
-                val buildFile = repoRoot.resolve(module.removePrefix(":").replace(":", "/") + "/build.gradle.kts")
-                Files.exists(buildFile) && Files.readString(buildFile).let {
-                    it.contains("com.android.application") || it.contains("libs.plugins.android.application")
-                }
-            }
             .toList()
-        assertEquals(listOf(":solution:app"), appModules, "exactly one app module")
+        assertTrue(
+            modules.containsAll(listOf(":solution:core", ":solution:sdk", ":sample", ":tests")),
+            "settings must include core, sdk, sample, and tests: $modules"
+        )
+
+        val appModules = modules.filter { module ->
+            val buildFile = repoRoot.resolve(module.removePrefix(":").replace(":", "/") + "/build.gradle.kts")
+            Files.exists(buildFile) && Files.readString(buildFile).let {
+                it.contains("com.android.application") || it.contains("libs.plugins.android.application")
+            }
+        }
+        assertEquals(listOf(":sample"), appModules, "exactly one app module (the sample)")
+
+        val libraryModules = modules.filter { module ->
+            val buildFile = repoRoot.resolve(module.removePrefix(":").replace(":", "/") + "/build.gradle.kts")
+            Files.exists(buildFile) && Files.readString(buildFile).let {
+                it.contains("com.android.library") || it.contains("libs.plugins.android.library")
+            }
+        }
+        assertEquals(listOf(":solution:sdk"), libraryModules, "exactly one Android library module")
     }
 
     @Test
@@ -48,7 +74,7 @@ class RuleGateTest {
             "ServiceManager", "AudioTrack", "MediaPlayer", "VpnService", "TelecomManager",
             "MediaSession", "Runtime.getRuntime().exec(\"su", "ProcessBuilder(\"su", "adb shell"
         )
-        val files = solutionFiles(setOf("kt", "xml"))
+        val files = sourceFiles(setOf("kt", "xml"))
         for (file in files) {
             val text = Files.readString(file)
             for (token in forbidden) {
@@ -64,7 +90,7 @@ class RuleGateTest {
 
     @Test
     fun `T03 permissions match use`() {
-        val manifest = Files.readString(repoRoot.resolve("solution/app/src/main/AndroidManifest.xml"))
+        val manifest = Files.readString(repoRoot.resolve("solution/sdk/src/main/AndroidManifest.xml"))
         val permissions = Regex("""<uses-permission[^>]*android:name="([^"]+)"""").findAll(manifest)
             .map { it.groupValues[1] }.toSet()
         val allowlist = setOf(
@@ -83,7 +109,9 @@ class RuleGateTest {
         val fgsAllowlist = setOf("dataSync", "specialUse")
         assertTrue(fgsAllowlist.containsAll(fgsTypes), "unexpected FGS types: ${fgsTypes - fgsAllowlist}")
 
-        val code = solutionFiles(setOf("kt")).joinToString("\n") { Files.readString(it) }
+        assertTrue(!manifest.contains("<activity"), "library manifest must have zero UI activities")
+
+        val code = sourceFiles(setOf("kt")).joinToString("\n") { Files.readString(it) }
         for (name in listOf("POST_NOTIFICATIONS", "SCHEDULE_EXACT_ALARM")) {
             if (permissions.any { it.endsWith(name) }) {
                 assertTrue(code.contains(name), "$name must be referenced in code")
@@ -105,7 +133,7 @@ class RuleGateTest {
     @Test
     fun `T05 version checks cited`() {
         val pattern = Regex("""sdkInt\s*(>=|<=|>|<|==|!=)\s*\d+""")
-        for (file in solutionFiles(setOf("kt"))) {
+        for (file in sourceFiles(setOf("kt"))) {
             val lines = Files.readAllLines(file)
             for (i in lines.indices) {
                 if (pattern.containsMatchIn(lines[i])) {

@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "autowakeup.android"
+    namespace = "autowakeup.sample"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "autowakeup.android"
+        applicationId = "autowakeup.sample"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -27,5 +27,5 @@ android {
 }
 
 dependencies {
-    implementation(project(":solution:core"))
+    implementation(project(":solution:sdk"))
 }

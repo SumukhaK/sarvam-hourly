@@ -14,8 +14,9 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "sarvam-hourly"
+rootProject.name = "autowakeup-sdk"
 
 include(":solution:core")
-include(":solution:app")
+include(":solution:sdk")
+include(":sample")
 include(":tests")

@@ -4,6 +4,7 @@ import android.content.Context
 import autowakeup.core.DutyConfig
 import autowakeup.core.EngineDecision
 import autowakeup.core.Heartbeat
+import autowakeup.core.ProtectionStatus
 import org.json.JSONObject
 import java.io.File
 import java.time.Duration
@@ -29,6 +30,17 @@ class HeartbeatStore(private val context: Context) {
         if (detectionWindowSeconds != null) editor.putInt("detection_window_seconds", detectionWindowSeconds)
         if (wakeBudget != null) editor.putInt("wake_budget_per_day", wakeBudget)
         editor.apply()
+    }
+
+    /** Persists an install ID and a [DutyConfig] for the SDK facade. */
+    fun applyConfig(installId: String?, config: DutyConfig) {
+        applyLaunchExtras(
+            installId = installId,
+            intervalSeconds = config.checkInInterval.seconds.toInt(),
+            toleranceSeconds = config.tolerance.seconds.toInt(),
+            detectionWindowSeconds = config.detectionWindow.seconds.toInt(),
+            wakeBudget = config.wakeBudgetPerDay
+        )
     }
 
     fun installId(): String {
@@ -80,6 +92,34 @@ class HeartbeatStore(private val context: Context) {
         json.put("should_check_in", decision.shouldCheckIn)
         json.put("reasons", decision.reasons.joinToString("; "))
         File(dir(), "status.json").writeText(json.toString())
+    }
+
+    /** Reads the last persisted protection status, or UNKNOWN if unavailable. */
+    fun readStatus(): ProtectionStatus {
+        val file = File(dir(), "status.json")
+        if (!file.exists()) return ProtectionStatus.UNKNOWN
+        return try {
+            val json = JSONObject(file.readText())
+            ProtectionStatus.valueOf(json.optString("status", ProtectionStatus.UNKNOWN.name))
+        } catch (e: Exception) {
+            ProtectionStatus.UNKNOWN
+        }
+    }
+
+    /** Reads the last persisted heartbeat, or null if unavailable. */
+    fun readHeartbeat(): Heartbeat? {
+        val file = File(dir(), "heartbeat.json")
+        if (!file.exists()) return null
+        return try {
+            val json = JSONObject(file.readText())
+            Heartbeat(
+                installId = json.getString("install_id"),
+                lastSeenAt = Instant.parse(json.getString("last_seen_at")),
+                nextExpectedAt = Instant.parse(json.getString("next_expected_at"))
+            )
+        } catch (e: Exception) {
+            null
+        }
     }
 
     fun lastCheckInAt(): Instant? =

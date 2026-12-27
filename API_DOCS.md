@@ -1,15 +1,17 @@
 # API Reference
 
-Complete class, interface, data class, object, and enum reference for `solution/core` and `solution/app`.
+Complete class, interface, data class, object, and enum reference for the standalone AutoWakeup SDK (`solution/core`, `solution/sdk`, and `sample`).
 
 ## Module overview
 
 | Module | Gradle type | Package | Role |
 | --- | --- | --- | --- |
 | `solution/core` | Kotlin/JVM library (`jvmToolchain(17)`) | `autowakeup.core` | Pure decision engine. No Android imports. |
-| `solution/app` | Android application (`applicationId = "autowakeup.android"`, `minSdk = 26`, `compileSdk = 37`, `targetSdk = 37`) | `autowakeup.android` | Reference Android integration: alarms, jobs, foreground service, receivers, and heartbeat store. |
+| `solution/sdk` | Android library (`com.android.library`, `compileSdk = 37`, `minSdk = 26`) | `autowakeup.android` | Reusable `.aar` integration: alarms, jobs, foreground service, receivers, heartbeat store, and `AutoWakeupManager`. Zero UI activities. |
+| `sample` | Android application (`com.android.application`, `compileSdk = 37`, `targetSdk = 37`, `minSdk = 26`) | `autowakeup.sample` | Minimal sample host app using `AutoWakeupManager`. |
+| `tests` | Kotlin/JVM tests | `autowakeup` | 21 acceptance tests plus SDK contract tests. |
 
-This repository is a reference Android app, not a pre-packaged `.aar` SDK. `solution/app` depends on `:solution:core` through `implementation(project(":solution:core"))`.
+The library module is `solution/sdk`; `sample` depends on it through `implementation(project(":solution:sdk"))`. The release AAR is written to `solution/sdk/build/outputs/aar/sdk-release.aar`.
 
 ## Table of contents
 
@@ -20,7 +22,8 @@ This repository is a reference Android app, not a pre-packaged `.aar` SDK. `solu
   - [Heartbeat](#heartbeat)
   - [PlatformPorts](#platformports)
   - [Enums](#enums)
-- [App module (`autowakeup.android`)](#app-module-autowakeupandroid)
+- [SDK module (`autowakeup.android`)](#sdk-module-autowakeupandroid)
+  - [AutoWakeupManager](#autowakeupmanager)
   - [DutyController](#dutycontroller)
   - [DutyService](#dutyservice)
   - [DutyJobService](#dutyjobservice)
@@ -29,8 +32,8 @@ This repository is a reference Android app, not a pre-packaged `.aar` SDK. `solu
   - [HeartbeatStore](#heartbeatstore)
   - [CheckInReceiver](#checkinreceiver)
   - [BootReceiver](#bootreceiver)
+- [Sample module (`autowakeup.sample`)](#sample-module-autowakeupsample)
   - [MainActivity](#mainactivity)
-  - [AutoWakeupApp](#autowakeupapp)
 - [Manifest and permissions](#manifest-and-permissions)
 - [Standby bucket and OS lifecycle interactions](#standby-bucket-and-os-lifecycle-interactions)
 
@@ -56,7 +59,7 @@ This repository is a reference Android app, not a pre-packaged `.aar` SDK. `solu
 
 **Public methods:** data class generated `equals`, `hashCode`, `toString`, `copy`, and `componentN` only.
 
-**Android OS / Standby Bucket interactions:** `DutyEngine` uses `checkInInterval` to compute `nextExpectedAt` and `nextWakeAt` (24 hours when the bucket is `RESTRICTED`), `detectionWindow` for gap detection, and `supportedMinSdk` to return `UNSUPPORTED` below API 34. `wakeBudgetPerDay` is carried for cost accounting; the benchmark enforces the 240 wakes/day gate.
+**Android OS / Standby Bucket interactions:** `DutyEngine` uses `checkInInterval` to compute `nextExpectedAt` and `nextWakeAt` (24 hours when the bucket is `RESTRICTED`), `detectionWindow` for gap detection, and `supportedMinSdk` to return `UNSUPPORTED` below API 34. `wakeBudgetPerDay` is carried for cost accounting.
 
 ### DutyEngine
 
@@ -150,14 +153,14 @@ fun toJson(): String
 
 Serializes to JSON with exactly `install_id`, `last_seen_at`, and `next_expected_at`. Escapes backslashes and quotes in `installId`.
 
-**Android OS / Standby Bucket interactions:** `nextExpectedAt` is computed from `DutyConfig.checkInInterval` (or the harness's compressed interval), so the outside checker can distinguish expected silence from a silent stop; when the bucket is `RESTRICTED`, the next wake is stretched to 24 hours.
+**Android OS / Standby Bucket interactions:** `nextExpectedAt` is computed from `DutyConfig.checkInInterval`, so an outside checker can distinguish expected silence from a silent stop; when the bucket is `RESTRICTED`, the next wake is stretched to 24 hours.
 
 ### PlatformPorts
 
 - **Package:** `autowakeup.core`
 - **File:** `solution/core/src/main/kotlin/autowakeup/core/PlatformPorts.kt`
 - **Kind:** `interface`
-- **Role:** Ports the strategy engine uses to read platform state. Implemented by `AndroidPlatformPorts` in the app and by a fake in tests.
+- **Role:** Ports the strategy engine uses to read platform state. Implemented by `AndroidPlatformPorts` in the SDK and by a fake in tests.
 
 **Properties**
 
@@ -242,14 +245,37 @@ enum class JobDiagnosis { KNOWN, UNKNOWN }
 
 Whether job diagnostic history or stats were available for the device version.
 
-## App module (`autowakeup.android`)
+## SDK module (`autowakeup.android`)
+
+### AutoWakeupManager
+
+- **Package:** `autowakeup.android`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/AutoWakeupManager.kt`
+- **Kind:** `class` (public façade)
+- **Role:** Single public entry point for host apps. Wraps `DutyController`, `HeartbeatStore`, and `AlarmScheduler` behind `initialize`, `checkIn`, `status`, `lastHeartbeat`, and `scheduleNextWake`.
+
+**Constructor:** `internal constructor(runner, statusReader, heartbeatReader, scheduler)`; host apps obtain an instance through `AutoWakeupManager.initialize(...)`.
+
+**Public methods**
+
+| Method | Return type | Behavior |
+| --- | --- | --- |
+| `initialize(context: Context, installId: String? = null, config: DutyConfig = DutyConfig())` | `AutoWakeupManager` | Companion method. Uses `context.applicationContext ?: context`, persists `installId` and `config` through `HeartbeatStore.applyConfig`, creates the manager, starts `DutyService` with `EXTRA_TRIGGER = USER`, and stores the singleton. |
+| `checkIn(trigger: WakeTrigger = WakeTrigger.CHECK)` | `EngineDecision` | Runs `DutyController(context).run(trigger)`, which writes status/heartbeat and schedules the next wake. |
+| `status()` | `ProtectionStatus` | Reads the last persisted `status.json` through `HeartbeatStore.readStatus()`; returns `UNKNOWN` if missing or invalid. |
+| `lastHeartbeat()` | `Heartbeat?` | Reads the last persisted `heartbeat.json` through `HeartbeatStore.readHeartbeat()`; returns `null` if missing or invalid. |
+| `scheduleNextWake(at: Instant, source: WakeSource = WakeSource.ALARM)` | `Unit` | Re-arms the next wake through `AlarmScheduler.schedule`. |
+| `getInstance()` | `AutoWakeupManager` | Companion method. Returns the initialized singleton or throws `IllegalStateException` if `initialize` was not called. |
+| `isInitialized()` | `Boolean` | Companion method. Returns `true` after `initialize` has been called. |
+
+**Android OS / Standby Bucket interactions:** `initialize` starts the `dataSync` foreground service; `checkIn` delegates to `DutyController`, which schedules `setAlarmClock`/exact/inexact alarms and the `JobScheduler` fallback. The engine stretches the next wake to 24 hours when the bucket is `RESTRICTED` and selects `JOB` when exact alarms are revoked.
 
 ### DutyController
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/DutyController.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/DutyController.kt`
 - **Kind:** `class`
-- **Role:** Primary Android coordinator. Wires `HeartbeatStore`, `DutyEngine`, `AndroidPlatformPorts`, and `AlarmScheduler`.
+- **Role:** Android coordinator. Wires `HeartbeatStore`, `DutyEngine`, `AndroidPlatformPorts`, and `AlarmScheduler`.
 
 **Constructor**
 
@@ -280,7 +306,7 @@ Behavior:
 ### DutyService
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/DutyService.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/DutyService.kt`
 - **Kind:** `class` extending `android.app.Service`
 - **Role:** Foreground service (`foregroundServiceType="dataSync"`) that runs duty cycles and keeps an in-process timer as a last-resort wake path.
 
@@ -302,7 +328,7 @@ Behavior:
 ### DutyJobService
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/DutyJobService.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/DutyJobService.kt`
 - **Kind:** `class` extending `android.app.job.JobService`
 - **Role:** `JobScheduler` fallback wake path when exact alarms are revoked (P6).
 
@@ -318,7 +344,7 @@ Behavior:
 ### AlarmScheduler
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/AlarmScheduler.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/AlarmScheduler.kt`
 - **Kind:** `object` (singleton)
 - **Role:** Schedules the next wake through `AlarmManager` and optionally `JobScheduler`.
 
@@ -340,7 +366,7 @@ Calls `scheduleAlarm(context, at.toEpochMilli())`; if `source == WakeSource.JOB`
 ### AndroidPlatformPorts
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/AndroidPlatformPorts.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/AndroidPlatformPorts.kt`
 - **Kind:** `class` implementing `PlatformPorts`
 - **Role:** Android implementation of `PlatformPorts`; reads framework state and delegates persistence to `HeartbeatStore`.
 
@@ -380,12 +406,12 @@ class AndroidPlatformPorts(
 
 **Companion:** `const val JOB_ID = 1001`; `private const val EXEMPTED_BUCKET = 5`.
 
-**Android OS / Standby Bucket interactions:** `EXEMPTED` (5) is treated as `RESTRICTED` because API 37 can report it when the harness restricts the app; `NEVER` (50) and `RESTRICTED` (45) also map to `RESTRICTED`. Version-gated calls (`wasForceStopped` API 35+, `pendingJobReasonsHistory` API 36+, `pendingJobReasonStats` API 37+) return `null` below their API level.
+**Android OS / Standby Bucket interactions:** `EXEMPTED` (5) is treated as `RESTRICTED` because API 37 can report it when the app is restricted; `NEVER` (50) and `RESTRICTED` (45) also map to `RESTRICTED`. Version-gated calls (`wasForceStopped` API 35+, `pendingJobReasonsHistory` API 36+, `pendingJobReasonStats` API 37+) return `null` below their API level.
 
 ### HeartbeatStore
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/HeartbeatStore.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/HeartbeatStore.kt`
 - **Kind:** `class`
 - **Role:** Persists configuration, install ID, heartbeat, status, and post-check-in state in `SharedPreferences("autowakeup")` and `context.filesDir`.
 
@@ -400,22 +426,25 @@ class HeartbeatStore(private val context: Context)
 | Method | Return type | Behavior |
 | --- | --- | --- |
 | `applyLaunchExtras(installId: String?, intervalSeconds: Int?, toleranceSeconds: Int?, detectionWindowSeconds: Int?, wakeBudget: Int?)` | `Unit` | Writes non-null/non-blank values to prefs (`install_id`, `check_in_interval_seconds`, `tolerance_seconds`, `detection_window_seconds`, `wake_budget_per_day`). |
+| `applyConfig(installId: String?, config: DutyConfig)` | `Unit` | Persists `installId` and the `DutyConfig` values through `applyLaunchExtras`. Used by `AutoWakeupManager.initialize`. |
 | `installId()` | `String` | Returns stored `install_id`, else reads `filesDir/install_id.txt`, else generates a UUID, writes it to `install_id.txt`, and returns it. |
 | `readConfig()` | `DutyConfig` | If `check_in_interval_seconds` is in prefs, builds `DutyConfig` from prefs (defaults 3600/900/10800/240); else reads `filesDir/config.json` if present; else returns `DutyConfig()`. |
 | `writeHeartbeat(heartbeat: Heartbeat)` | `Unit` | Writes `heartbeat.toJson()` to `filesDir/heartbeat.json`. |
 | `writeStatus(decision: EngineDecision)` | `Unit` | Writes `filesDir/status.json` with `status`, `force_stop_state`, `job_diagnosis`, `detection_alert`, `should_check_in`, and `reasons` (joined by `"; "`). |
+| `readStatus()` | `ProtectionStatus` | Reads `filesDir/status.json` and returns its `status` value; returns `ProtectionStatus.UNKNOWN` if the file is missing or invalid. |
+| `readHeartbeat()` | `Heartbeat?` | Reads `filesDir/heartbeat.json` and reconstructs `Heartbeat`; returns `null` if the file is missing or invalid. |
 | `lastCheckInAt()` | `Instant?` | Reads `last_check_in_at` epoch millis from prefs. |
 | `nextExpectedAt()` | `Instant?` | Reads `next_expected_at` epoch millis from prefs. |
 | `storedFingerprint()` | `String?` | Reads `stored_fingerprint` from prefs. |
 | `storedPermissions()` | `Map<String, Boolean>` | Parses `stored_permissions` JSON from prefs; returns an empty map on missing or invalid data. |
 | `saveAfterCheckIn(now: Instant, nextExpected: Instant, fingerprint: String, permissions: Map<String, Boolean>)` | `Unit` | Writes `last_check_in_at`, `next_expected_at`, `stored_fingerprint`, and `stored_permissions` to prefs. |
 
-**Android OS / Standby Bucket interactions:** none directly; stores the state that `AndroidPlatformPorts` exposes to `DutyEngine` and the artifacts (`heartbeat.json`, `status.json`) that the outside checker and harness read.
+**Android OS / Standby Bucket interactions:** none directly; stores the state that `AndroidPlatformPorts` exposes to `DutyEngine` and the artifacts (`heartbeat.json`, `status.json`) that `AutoWakeupManager` and outside checkers read.
 
 ### CheckInReceiver
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/CheckInReceiver.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/CheckInReceiver.kt`
 - **Kind:** `class` extending `android.content.BroadcastReceiver`
 - **Role:** Receives alarm broadcasts from `AlarmScheduler` and forwards them to `DutyService`.
 
@@ -432,7 +461,7 @@ Starts `DutyService` with `EXTRA_TRIGGER = WakeTrigger.ALARM.name` through `star
 ### BootReceiver
 
 - **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/BootReceiver.kt`
+- **File:** `solution/sdk/src/main/kotlin/autowakeup/android/BootReceiver.kt`
 - **Kind:** `class` extending `android.content.BroadcastReceiver`
 - **Role:** Reschedules the duty after reboot (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`).
 
@@ -446,12 +475,14 @@ Calls `DutyController(context).run(WakeTrigger.BOOT)`; then tries to start `Duty
 
 **Android OS / Standby Bucket interactions:** boot rescheduling re-arms the alarm chain; on Android 15+, `dataSync` FGS cannot start from boot, so the alarm scheduled by `DutyController` is the durable path.
 
+## Sample module (`autowakeup.sample`)
+
 ### MainActivity
 
-- **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/MainActivity.kt`
+- **Package:** `autowakeup.sample`
+- **File:** `sample/src/main/kotlin/autowakeup/sample/MainActivity.kt`
 - **Kind:** `class` extending `android.app.Activity`
-- **Role:** Launcher activity; applies launch extras and starts `DutyService`.
+- **Role:** Minimal sample host activity. Demonstrates `AutoWakeupManager.initialize`, `checkIn`, `status`, and `lastHeartbeat`. The SDK library itself has zero UI activities.
 
 **Public methods**
 
@@ -459,31 +490,19 @@ Calls `DutyController(context).run(WakeTrigger.BOOT)`; then tries to start `Duty
 override fun onCreate(savedInstanceState: Bundle?)
 ```
 
-Calls `HeartbeatStore(this).applyLaunchExtras(...)` with `install_id`, `check_in_interval_seconds`, `tolerance_seconds`, `detection_window_seconds`, and `wake_budget_per_day` from the launch intent; starts `DutyService` with `EXTRA_TRIGGER = "USER"` through `startForegroundService`.
+Initializes `AutoWakeupManager` with a sample install ID and `DutyConfig`, runs `manager.checkIn(WakeTrigger.USER)`, and displays the returned status, next wake, and heartbeat in a `TextView`.
 
-**Android OS / Standby Bucket interactions:** user launch brings the app to the foreground and starts the foreground service; the extras allow the harness or an integrator to configure compressed intervals and budgets.
-
-### AutoWakeupApp
-
-- **Package:** `autowakeup.android`
-- **File:** `solution/app/src/main/kotlin/autowakeup/android/AutoWakeupApp.kt`
-- **Kind:** `class` extending `android.app.Application`
-- **Role:** Application class declared in `AndroidManifest.xml` (`android:name=".AutoWakeupApp"`). Currently empty; provides a hook for process-wide initialization.
-
-**Public methods:** inherited `Application` lifecycle only.
-
-**Android OS / Standby Bucket interactions:** none directly.
+**Android OS / Standby Bucket interactions:** the sample activity is the launcher entry point; `AutoWakeupManager.initialize` starts the library's `DutyService` foreground service and schedules the next wake.
 
 ## Manifest and permissions
 
-- **Permissions:** `RECEIVE_BOOT_COMPLETED`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM`, `INTERNET`, `ACCESS_NETWORK_STATE`.
-- **Components:**
-  - `MainActivity`: launcher activity, exported.
-  - `DutyService`: `foregroundServiceType="dataSync"`, not exported.
-  - `DutyJobService`: `android:permission="android.permission.BIND_JOB_SERVICE"`, not exported.
-  - `BootReceiver`: exported; handles `BOOT_COMPLETED` and `LOCKED_BOOT_COMPLETED`.
-  - `CheckInReceiver`: not exported.
-- **Application:** `android:name=".AutoWakeupApp"`, `android:allowBackup="false"`, `android:label="AutoWakeup"`.
+- **Library manifest (`solution/sdk/src/main/AndroidManifest.xml`):**
+  - Permissions: `RECEIVE_BOOT_COMPLETED`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM`, `INTERNET`, `ACCESS_NETWORK_STATE`.
+  - Components: `DutyService` (`foregroundServiceType="dataSync"`), `DutyJobService` (`BIND_JOB_SERVICE`), `BootReceiver` (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`), `CheckInReceiver`.
+  - No `<activity>` and no custom `Application` class.
+- **Sample manifest (`sample/src/main/AndroidManifest.xml`):**
+  - Declares the launcher `MainActivity` (`android:exported="true"`) and `android:allowBackup="false"`.
+  - Inherits the library permissions and components through manifest merging.
 
 ## Standby bucket and OS lifecycle interactions
 
